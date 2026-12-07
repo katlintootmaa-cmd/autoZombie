@@ -7,5 +7,6 @@
 
 ## GitHub workflow
 
+- Use a short issue title that names the change directly. When the work is complete, summarize what changed and how it was verified. Avoid role-based user-story titles.
 - After confirming that the squash commit is on the remote default branch, automatically close the linked issue if it is still open (`gh issue close <number>`). Include the squash commit in the closing comment.
 - Automatically delete the merged feature branch locally (`git branch -D <branch>`) and on `origin` wherever it exists (`git push origin --delete <branch>`). Before deletion, verify that the branch contains only the work included in the merge and that no worktree has it checked out. The maintainer has authorized the issue closure and branch cleanup in advance, so do them without asking.
