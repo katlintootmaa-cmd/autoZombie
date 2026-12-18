@@ -2,8 +2,8 @@
 
 Rally alerts (red badge) take priority in "both" mode; while no new rally exists,
 the agent hunts Golden Zombies with the squad that just finished (returning) or
-one at base. Stops on user input, session limits, unknown screens or when the
-game asks for stamina (no purchases are made).
+one at base. Recovers from unknown screens in rally modes. Stops on user
+input or session limits, and handles stamina without making purchases.
 """
 
 import json
@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image
 
 from .device import DeviceError
+from .dig import DigWorkflow
 from .game_input import UserInterrupt
 from .hunt_diagnostics import HuntDiagnostics
 from .hunt_metrics import HuntMetrics
@@ -26,8 +27,8 @@ from .target_memory import TargetMemory
 from .zoom import ZoomError
 from .hunter import (map_golden_targets, map_march_line_toward, STAMINA_WINDOW_CLOSE, TELEPORT_PANEL_CLOSE, HuntVision,
                      choose_attack_squad)
-from .rally_join import CLOCK_BOX, dispatch_open, march_at_most, march_point, read_march_digits, read_rally_list
-from .rally_runner import ROOT, RallyRunner, find_alert, has_new_badge
+from .rally_join import CLOCK_BOX, dispatch_dismiss_point, dispatch_open, march_at_most, march_point, read_march_digits, read_rally_list
+from .rally_runner import BACK_BUTTON, ROOT, RallyRunner, find_alert, has_new_badge
 
 MODES = ("goldies", "rallies", "both")
 
@@ -44,6 +45,8 @@ PRIORITY_SQUAD_COUNT = 2
 RETURN_GRACE_SECONDS = 45
 MARCH_CONFIRM_SECONDS = 6.0
 RETURN_NEIGHBOR_COUNT = 8  # the first ring of the search spiral
+RALLY_BACK_DELAY = 3.0
+RALLY_BACK_LIMIT = 3
 
 
 def next_direction(current):
@@ -58,6 +61,7 @@ class Agent(RallyRunner):
     march_attempts = 0
     hunt_diagnostics: HuntDiagnostics | None = None
     hunt_metrics: HuntMetrics | None = None
+    dig: DigWorkflow | None = None
 
     def __init__(self, serial: str, mode: str, minutes: float | None = None, max_joins: int | None = None,
                  max_attacks: int | None = None, log_dir: Path | None = None, max_refills: int | None = 5,
@@ -73,6 +77,8 @@ class Agent(RallyRunner):
         super().__init__(serial, minutes, max_joins, log_dir, pacing_config=pacing_config,
                          background=background, rallies=self.rallies, stop_event=stop_event, on_log=on_log)
         self.mode = mode
+        if self.rallies:
+            self.dig = DigWorkflow()
         if mode in ("goldies", "both"):
             self.hunt_diagnostics = HuntDiagnostics(self.log_dir)
             self.hunt_metrics = HuntMetrics(self.log)
@@ -85,6 +91,9 @@ class Agent(RallyRunner):
         self.return_home = False
         self.hunting =mode in ("goldies", "both") and (max_attacks is None or max_attacks > 0)
         self.next_hunt = 0.0
+        self.next_rally_back = None
+        self.rally_back_attempts = 0
+        self.last_rally_back_screen = None
         self.chain = False
         self.max_refills, self.refills = max_refills, 0
         self.hunt_config = HuntConfig.load(ROOT / "configs/hunt.json")
@@ -560,9 +569,62 @@ class Agent(RallyRunner):
     def can_hunt(self) -> bool:
         return self.hunting and (self.max_attacks is None or self.march_attempts < self.max_attacks)
 
+    def wait_for_rally_map(self, image: Image.Image, *, rally_list_open: bool = False,
+                           squad_selection_open: bool = False, target_chooser_open: bool = False) -> bool:
+        """Close menus and verify the world map before allowing rally actions again."""
+        close_point = self.vision.player_profile_close_point(image)
+        if close_point is not None:
+            screen = "player_profile"
+        elif squad_selection_open:
+            screen = "squad_selection"
+        elif rally_list_open:
+            screen, close_point = "rally_list", BACK_BUTTON
+        elif target_chooser_open:
+            screen = "choose_target"
+        elif self.vision.tile_menu_open(image):
+            screen = "tile_menu"
+        elif self.vision.is_map(image):
+            if self.rally_back_attempts:
+                self.log("rally_map_recovered", reason="World map recognized. Resuming rallies.",
+                         attempts=self.rally_back_attempts)
+            self.next_rally_back = None
+            self.rally_back_attempts = 0
+            self.last_rally_back_screen = None
+            return False
+        else:
+            screen = "unknown"
+
+        now = time.monotonic()
+        if self.next_rally_back is None:
+            self.next_rally_back = now + (RALLY_BACK_DELAY if screen == "unknown" else 0)
+        if now >= self.next_rally_back:
+            if self.rally_back_attempts < RALLY_BACK_LIMIT:
+                if screen == "squad_selection" and self.last_rally_back_screen == screen:
+                    close_point = dispatch_dismiss_point(image)
+                self.pacing.before_observation()
+                if close_point is None:
+                    self.game.escape()
+                else:
+                    self.game.click(*close_point)
+                self.rally_back_attempts += 1
+                self.last_rally_back_screen = screen
+                self.next_rally_back = time.monotonic() + RALLY_BACK_DELAY
+                self.log("rally_map_back", reason="Tried to close the current screen to return to the map.",
+                         screen=screen, attempt=self.rally_back_attempts,
+                         action="back" if close_point is None else "tap", point=close_point)
+            else:
+                screenshot = f"{self.step:04d}_rally_map_blocked.png"
+                image.save(self.log_dir / screenshot)
+                self.log("rally_map_waiting", reason="Back did not restore the world map. Waiting for the map.",
+                         screenshot=screenshot)
+                self.next_rally_back = float("inf")
+        return True
+
     def run(self):
         attack_limit = 'no March command limit' if self.max_attacks is None else f'up to {self.max_attacks} March commands'
         self.log("start", reason=f"Mode {self.mode}. {self.describe_join_limit().capitalize()}. {attack_limit.capitalize()}.")
+        if self.dig is not None and self.dig.missing:
+            self.log("dig_unavailable", reason="Dig recognition needs calibration images.", missing=self.dig.missing)
         try:
             while time.time() < self.deadline:
                 rallies_open = self.rallies and self.can_join()
@@ -571,14 +633,24 @@ class Agent(RallyRunner):
                     break
                 self.pacing.before_cycle()
                 image = self.shot()
-                if read_rally_list(image).is_rally_screen or dispatch_open(image):
+                if rallies_open and self.dig is not None and self.dig.step(self, image):
+                    continue
+                rally_list_open = read_rally_list(image).is_rally_screen
+                squad_selection_open = dispatch_open(image)
+                target_chooser_open = not (rally_list_open or squad_selection_open) and self.vision.chooser_open(image)
+                if not rallies_open and (rally_list_open or squad_selection_open):
                     self.back_to_map()
                     continue
-                if self.vision.chooser_open(image):
+                if not rallies_open and target_chooser_open:
                     self.close_popup(image)
                     continue
-                if self.vision.is_overview(image):
+                if not (rally_list_open or squad_selection_open or target_chooser_open) and self.vision.is_overview(image):
                     self.zoom_to_map()
+                    continue
+                if rallies_open and self.wait_for_rally_map(
+                        image, rally_list_open=rally_list_open, squad_selection_open=squad_selection_open,
+                        target_chooser_open=target_chooser_open):
+                    time.sleep(0.25)
                     continue
                 if rallies_open and time.time() >= self.cooldown_until:
                     point = find_alert(image, self.alert)
@@ -590,7 +662,8 @@ class Agent(RallyRunner):
                             if self.hunt_metrics is not None:
                                 self.hunt_metrics.rally_march(self.last_rally_slot)
                         self.cooldown_until = time.time() + (1.5 if joined else 4.0)
-                        self.back_to_map()
+                        if not self.can_join():
+                            self.back_to_map()
                         continue
                 if hunting_open and time.time() >= self.next_hunt:
                     self.hunt_once()

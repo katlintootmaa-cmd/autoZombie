@@ -229,6 +229,8 @@ class HuntVision:
         self.stamina = _template(WORKFLOW / "stamina_title.png")
         self.get_stamina = _template(WORKFLOW / "get_stamina_button.png")
         self.tile_menu = _template(ASSETS / "tile_teleport.png")
+        self.player_profile_title = _template(ASSETS / "player_profile_title.png")
+        self.player_profile_close = _template(ASSETS / "player_profile_close.png")
         self.teleport_panel = _template(ASSETS / "teleport_panel.png")
         self.help = _template(ASSETS / "help_button.png")
         self.easy_win_label = _template(ASSETS / "easy_win.png")
@@ -285,6 +287,13 @@ class HuntVision:
     def tile_menu_open(self, image: Image.Image) -> bool:
         gray = np.asarray(image.convert("L"))
         return _score(gray, self.tile_menu, (100, 400, 620, 900))[0] >= 0.85
+
+    def player_profile_close_point(self, image: Image.Image) -> tuple[int, int] | None:
+        gray = np.asarray(image.convert("L"))
+        if _score(gray, self.player_profile_title, (12, 0, 315, 56))[0] < 0.9:
+            return None
+        score, point = _score(gray, self.player_profile_close, (645, 0, 720, 57))
+        return point if score >= 0.9 else None
 
     def is_overview(self, image: Image.Image) -> bool:
         gray = np.asarray(image.convert("L"))

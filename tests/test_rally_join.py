@@ -2,11 +2,15 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+import numpy as np
 from PIL import Image
 
 from autozombie import rally_join as rj
+from autozombie.agent import Agent
+from autozombie.hunter import HuntVision
+from autozombie.pacing import PacingDeadline
 from autozombie.rally_runner import RallyRunner
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rally"
@@ -92,6 +96,122 @@ class RallyRunnerTests(unittest.TestCase):
             with Image.open(runner.log_dir / details["screenshot"]) as saved:
                 self.assertEqual(saved.tobytes(), image.tobytes())
         runner.game.click.assert_not_called()
+
+
+class RallyMapRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.agent = Agent.__new__(Agent)
+        self.agent.vision = HuntVision()
+        self.agent.game, self.agent.log, self.agent.pacing = Mock(), Mock(), Mock()
+        self.agent.next_rally_back, self.agent.rally_back_attempts = None, 0
+        self.agent.last_rally_back_screen = None
+        self.agent.step = 12
+        self.unknown = Image.new("RGB", (720, 1280))
+        self.world = self.unknown.copy()
+        self.world.paste(Image.fromarray(self.agent.vision.map_search), (10, 950))
+        now = patch("autozombie.agent.time.monotonic")
+        self.clock = now.start()
+        self.addCleanup(now.stop)
+
+    def observe(self, at, image, **state):
+        self.clock.return_value = at
+        return self.agent.wait_for_rally_map(image, **state)
+
+    def test_waits_through_transient_unknown_screen(self):
+        self.assertTrue(self.observe(0, self.unknown))
+        self.assertFalse(self.observe(2, self.world))
+        self.agent.game.escape.assert_not_called()
+
+    def test_resumes_on_first_recognized_map_after_back(self):
+        self.assertTrue(self.observe(0, self.unknown))
+        self.assertTrue(self.observe(3, self.unknown))
+        self.assertFalse(self.observe(4, self.world))
+        self.agent.game.escape.assert_called_once_with()
+        self.assertEqual(self.agent.log.call_args.args, ("rally_map_recovered",))
+
+    def test_rally_loop_resumes_joining_after_back(self):
+        agent = self.agent
+        agent.mode, agent.rallies, agent.hunting = "rallies", True, False
+        agent.deadline, agent.cooldown_until = float("inf"), 0.0
+        agent.max_attacks, agent.attacks, agent.max_joins, agent.joins = 0, 0, 1, 0
+        agent.back_to_map = Mock()
+        with Image.open(rj.ASSETS / "rally_alert.png") as alert:
+            agent.alert = np.asarray(alert.convert("L"))
+        self.world.paste(fixture("alert_new").crop((600, 740, 720, 880)), (600, 740))
+
+        def shot(at, image):
+            self.clock.return_value = at
+            return image
+
+        squad = fixture("squad_idle_1m28")
+        frames = iter(((0, squad), (1, self.world)))
+        agent.shot = lambda: shot(*next(frames))
+
+        def join():
+            agent.joins += 1
+            agent.last_rally_slot = None
+            return True
+
+        agent.try_join = Mock(side_effect=join)
+        with patch("autozombie.agent.time.sleep"):
+            agent.run()
+        agent.game.escape.assert_called_once_with()
+        agent.game.click.assert_called_once()
+        agent.try_join.assert_called_once_with()
+
+    def test_persistent_squad_selection_can_be_dismissed_over_clear_terrain(self):
+        squad = fixture("squad_idle_1m28")
+        squad.paste((50, 138, 108), (340, 325, 390, 375))
+        self.assertTrue(self.observe(0, squad, squad_selection_open=True))
+        self.assertTrue(self.observe(2, squad, squad_selection_open=True))
+        self.agent.game.click.assert_not_called()
+        self.assertTrue(self.observe(3, squad, squad_selection_open=True))
+        self.agent.game.escape.assert_called_once_with()
+        self.agent.game.click.assert_called_once_with(365, 350)
+        self.assertFalse(self.observe(4, self.world))
+
+    def test_persistent_squad_selection_without_clear_terrain_uses_back(self):
+        squad = fixture("squad_idle_1m28")
+        for at in (0, 3):
+            self.assertTrue(self.observe(at, squad, squad_selection_open=True))
+        self.assertEqual(self.agent.game.escape.call_count, 2)
+        self.agent.game.click.assert_not_called()
+
+    def test_player_profile_closes_even_if_the_map_search_icon_is_visible(self):
+        profile = self.world.copy()
+        for name, point in (("player_profile_title", (28, 0)), ("player_profile_close", (663, 0))):
+            with Image.open(rj.ASSETS / f"{name}.png") as template:
+                profile.paste(template, point)
+        self.assertTrue(self.observe(0, profile))
+        self.agent.game.click.assert_called_once_with(685, 21)
+        self.agent.game.escape.assert_not_called()
+        self.assertFalse(self.observe(1, self.world))
+
+    def test_tile_menu_closes_even_if_the_map_search_icon_is_visible(self):
+        tile_menu = self.world.copy()
+        tile_menu.paste(Image.fromarray(self.agent.vision.tile_menu), (280, 600))
+        self.assertTrue(self.observe(0, tile_menu))
+        self.agent.game.escape.assert_called_once_with()
+        self.agent.game.click.assert_not_called()
+        self.assertFalse(self.observe(1, self.world))
+
+    def test_saves_blocked_screen_once_and_waits_for_manual_return(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.agent.log_dir = Path(folder)
+            for at in (0, 3, 6, 9, 12, 15, 30):
+                self.assertTrue(self.observe(at, self.unknown))
+            self.assertTrue((Path(folder) / "0012_rally_map_blocked.png").is_file())
+        self.assertEqual(self.agent.game.escape.call_count, 3)
+        events = [entry.args[0] for entry in self.agent.log.call_args_list]
+        self.assertEqual(events.count("rally_map_waiting"), 1)
+        self.assertFalse(self.observe(31, self.world))
+
+    def test_session_deadline_blocks_back(self):
+        self.assertTrue(self.observe(0, self.unknown))
+        self.agent.pacing.before_observation.side_effect = PacingDeadline("Session time limit reached.")
+        with self.assertRaises(PacingDeadline):
+            self.observe(3, self.unknown)
+        self.agent.game.escape.assert_not_called()
 
 
 class DispatchTests(unittest.TestCase):

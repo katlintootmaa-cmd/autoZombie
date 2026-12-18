@@ -19,6 +19,7 @@ Rally joins are unlimited by default. Use `--max-joins unlimited` for the same b
 Attacks are also unlimited by default. Use `--max-attacks unlimited` to select that explicitly. Use `0` to disable the hunt or 1–100 to cap the number of March commands. The log counts confirmed attacks separately. Session time limits, stamina refill limits and interruption checks apply with unlimited attacks.
 
 - **Rallies.** The agent clicks the red rally icon only when it has a number badge indicating a new rally. It joins Zombie Boss rallies via the **fourth slot** using a squad at base or one with a march time of at most 10 seconds (`configs/rally.json`).
+- **Returning to the map.** The rally loop closes a leftover squad selection with Back. If it stays open, the agent can tap clear terrain above the panel. It uses the X on a recognized player profile and Back for the tile menu. An unrecognized view gets three seconds to clear before the first Back. The agent checks fresh screenshots and tries up to three times, at least three seconds apart. If the view stays blocked, it saves a screenshot and waits for the world map. Rally scanning resumes when the map is recognized, within the original session time limit.
 - **Hunting.** See the squad selection and target search workflow. [MyStyle](../MY_STYLE.md)
 - **Window.** Clicks adapt to the BlueStacks game area in normal, maximized and full-screen windows. With black bars, the game area is centered on the screen.
 - **Input checks.** The agent checks for held mouse buttons and keys before sending input and during pacing delays. The agent skips the target if the tile menu (Teleport/Profession) stays open. If the base teleport screen opens, the agent tries Esc and then the panel's X, and stops. The hunt stops if the stamina screen has no permitted refill. Set action timing and breaks in `configs/pacing.json`.
@@ -76,6 +77,22 @@ The session saves its effective settings in `pacing.json` in the log directory a
 The straight search checks the current view first, then moves in one cardinal direction until it finds an unoccupied target. An empty cycle or rejected target preserves the direction and map position. The search continues between empty batches without returning to base or zooming in. A successful attack can start a search in a new direction. Session time limits and interruption checks apply throughout. MyStyle's short local search keeps its own chosen direction.
 
 The session copies `hunt.json` to its log directory at startup. Search directions are recorded in `search_plan` events. Restart the agent to apply configuration changes.
+
+## Alliance Dig Up Treasure
+
+In **Rallies** and **Both**, a recognized Dig alert takes priority over opening a rally. The agent follows the coordinate link in Alliance chat, opens the linked excavation, and sends a squad under the same eligibility rules as a rally. It stays at the dig to watch for its reward, then resumes rallies. The log records `dig_joined` and `dig_claimed` when those actions are confirmed.
+
+This workflow requires local crops from the supported 720 × 1280 game view. Place them in `assets/dig/` and restart the agent. The `dig_unavailable` event lists missing files.
+
+| File | Crop |
+| --- | --- |
+| `alert.png` | Gold excavator alert above chat |
+| `alliance_chat.png` | Alliance chat with its Alliance tab selected |
+| `chat_link.png` | The fixed, clickable part of the Dig Up Treasure coordinates link |
+| `site.png` | Map marker for the active excavation, with the timer digits outside the crop |
+| `help.png` | Excavation help control that opens squad selection |
+| `claim.png` | The reward control that appears at the finished excavation |
+| `reward.png` | A distinctive part of the confirmation that the excavation reward was collected |
 
 ## Stamina refill rules
 

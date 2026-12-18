@@ -253,6 +253,21 @@ def dispatch_open(image: Image.Image) -> bool:
     return _best(_gray(image), template, (100, 600, 620, 1200))[0] >= 0.9
 
 
+def dispatch_dismiss_point(image: Image.Image) -> tuple[int, int] | None:
+    """Find clear terrain above a recognized squad selection popup."""
+    rgb = np.asarray(image.convert("RGB"))
+    for y in (350, 250, 450):
+        for x in (365, 275, 455, 185, 545):
+            patch = rgb[y - 16:y + 16, x - 16:x + 16]
+            if patch.std(axis=(0, 1)).max() > 5:
+                continue
+            hue, saturation, value = cv2.cvtColor(patch, cv2.COLOR_RGB2HSV).transpose(2, 0, 1)
+            terrain = (35 <= hue) & (hue <= 91) & (saturation >= 80) & (90 <= value) & (value <= 185)
+            if terrain.all():
+                return x, y
+    return None
+
+
 def decide_dispatch(image: Image.Image, config: dict | None = None) -> JoinDecision:
     config = config or load_config()
     limit = config["join_only_squads_at_base_or_max_march_seconds"]

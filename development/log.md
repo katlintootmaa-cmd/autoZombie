@@ -2,6 +2,19 @@
 
 Siin on kuupäevade kaupa kirjas arendusotsused, muudatused ja kontrollid. Pikemad lood on [arendusblogis](blog/README.md).
 
+## 2026-12-18
+
+- Kontrollisin enne commit’i rallivaadetest taastumist ja Dig Up Treasure’i töövoogu. Automaattestidest läbis 237 ja vahele jäi 11. Salvestatud mängupilte eraldi ei kontrollinud ega päris mängus katseid teinud.
+
+## 2026-12-11
+
+- Tuvastasin jooksva rallisessiooni ajal, et Last War oli Chat-vaates ja rallitsükkel ootas kaardi märguannet. Lisasin `autozombie/agent.py` rallitsüklisse taastumise. Tundmatus vaates proovib agent kuni kolm korda, vähemalt kolmesekundiliste vahedega, tagasikäsku. Kui kaart ei taastu, salvestab agent ekraanipildi ja jätkab jälgimist sessiooni lõpuni. Kaardi tuvastamisel jätkub rallide otsimine. Uuendasin `docs/agent.md`.
+- Automaattestid: `unittest discover -s tests` käivitas 241 testi. 230 läbisid ja 11 jäeti vahele. Salvestatud mängupildid: Chat-vaate ja maailmakaardi taasesitus kinnitas ühte simuleeritud tagasikäsku ning kaardi tuvastamist. Otsekontroll: BlueStacksist lugesin Chat-vaate. Kontrollimise ajaks oli vaade vahetunud ja senine sessioon saatis taas liitumiskäske. Uut taastumisloogikat jooksvas sessioonis ei käivitanud.
+- Täpsustasin rallidest taastumist kasutaja kirjeldatud meeskonnavalikus ja teise mängija baasi juures. `autozombie/agent.py` rakendab katsete piiri ka tuvastatud menüüdele. `autozombie/rally_join.py` otsib püsiva meeskonnavaliku kohal vaba maastikku, kuhu saab paneeli sulgemiseks vajutada. `autozombie/hunter.py` tuvastab mängija profiili pealkirja ja sulgemisristi kahe uue malliga. Kaardil avatud ruudumenüü puhul kasutatakse tagasikäsku. Uuendasin `docs/agent.md`.
+- Automaattestid: 245 testi, 234 läbisid ja 11 jäeti vahele. Salvestatud mängupildid: taasesitasin kaks meeskonnavalikut ja kaks mängija profiili. Kõigi puhul tuvastas agent sulgemistegevuse ning jätkas pärast kaardikaadrit. Päris mängus uusi sulgemistegevusi ei katsetanud.
+- Lisasin `autozombie/dig.py` töövoo alliansivestluse Dig Up Treasure jaoks. `Agent.run` annab Dig-ile rallide ees eelisjärjekorra. Töövoog avab ekskavaatori märguande, järgib mängus olevat koordinaadilinki, kontrollib meeskonda ja jälgib sama kohta preemia ilmumiseni. Saadetud marsi kordamist piirab sessioonis nähtud lingi kontroll. `docs/agent.md` kirjeldab vajalikke tuvastusmalle. Vaatasin avalikke mängukaadreid ja BlueStacksi otsepilti. Kasutaja mänguvaates puudusid kontrollimise ajal kaevamise märguanne ja preemia. Dig-töövoog vajab aktiveerimiseks kohalikku kalibreerimiskomplekti. Käimasolev rallisessioon jätkus.
+- Automaattestid: 248 testi, 237 läbisid ja 11 jäeti vahele. Uued testid kontrollisid tehislike tuvastusmallidega Dig-i eelisjärjekorda, koordinaadilingi kaudu marsi saatmist, sama ala preemia kinnitamist ja puuduva kalibreerimise käitumist. Dig-i päris mängus ei käivitanud.
+
 ## 2026-11-29
 
 - Kontrollisin enne commit’i rally-tuvastuse, vahelejätmise logimise ja liitumise viivituse muudatusi. Automaattestid: 225 läbisid ja 11 jäeti vahele.
